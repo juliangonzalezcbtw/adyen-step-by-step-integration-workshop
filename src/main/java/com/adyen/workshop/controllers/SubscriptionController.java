@@ -101,7 +101,7 @@ public class SubscriptionController {
     }
 
     // Step 4 - Cancel the subscription by deleting the stored token.
-    @PostMapping("/api/subscription-cancel")
+    @PostMapping("/api/subscriptions-cancel")
     public ResponseEntity<String> subscriptionCancel(@RequestParam(required = false) String storedPaymentMethodId) throws IOException, ApiException {
         var token = resolveToken(storedPaymentMethodId);
         if (token == null) {
@@ -110,7 +110,9 @@ public class SubscriptionController {
         }
 
         log.info("Deleting stored token {}", token);
+        // Returns no body (HTTP 204) on success; failures throw an ApiException.
         recurringApi.deleteTokenForStoredPaymentDetails(token, SubscriptionStore.SHOPPER_REFERENCE, applicationConfiguration.getAdyenMerchantAccount());
+        log.info("Adyen deleted stored token {} for shopper {}", token, SubscriptionStore.SHOPPER_REFERENCE);
         subscriptionStore.remove(SubscriptionStore.SHOPPER_REFERENCE);
         return ResponseEntity.ok().body("Subscription cancelled");
     }
