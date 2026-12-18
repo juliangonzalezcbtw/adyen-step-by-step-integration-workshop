@@ -1,9 +1,11 @@
 package com.adyen.workshop.controllers;
 
 import com.adyen.model.notification.NotificationRequest;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.adyen.model.notification.NotificationRequestItem;
 import com.adyen.util.HMACValidator;
 import com.adyen.workshop.configurations.ApplicationConfiguration;
+import com.adyen.workshop.services.SubscriptionStore;
 import org.apache.coyote.Response;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,6 +14,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -29,16 +32,27 @@ public class WebhookController {
 
     private final HMACValidator hmacValidator;
 
+    private final SubscriptionStore subscriptionStore;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
     @Autowired
-    public WebhookController(ApplicationConfiguration applicationConfiguration, HMACValidator hmacValidator) {
+    public WebhookController(ApplicationConfiguration applicationConfiguration, HMACValidator hmacValidator, SubscriptionStore subscriptionStore) {
         this.applicationConfiguration = applicationConfiguration;
         this.hmacValidator = hmacValidator;
+        this.subscriptionStore = subscriptionStore;
     }
 
     // Step 16 - Validate the HMAC signature using the ADYEN_HMAC_KEY
     @PostMapping("/webhooks")
-    public ResponseEntity<String> webhooks(@RequestBody String json) throws Exception {
+    public ResponseEntity<String> webhooks(@RequestBody String json, @RequestHeader(value = "hmacsignature", required = false) String hmacSignature) throws Exception {
         log.info("Received: {}", json);
+
+        // Token lifecycle events (recurring.token.*) use a different payload; the HMAC signature comes in a header.
+        if (isTokenLifecycleEvent(json)) {
+            return handleTokenLifecycleEvent(json, hmacSignature);
+        }
+
         var notificationRequest = NotificationRequest.fromJson(json);
         var notificationRequestItem = notificationRequest.getNotificationItems().stream().findFirst();
 
@@ -54,12 +68,70 @@ public class WebhookController {
             // Success, log it for now
             log.info("Received webhook with event {}", item.toString());
 
+            // Tokenization - the AUTHORISATION webhook of the zero-auth payment carries the token.
+            if ("AUTHORISATION".equals(item.getEventCode()) && item.isSuccess() && item.getAdditionalData() != null) {
+                var additionalData = item.getAdditionalData();
+                var token = additionalData.getOrDefault("tokenization.storedPaymentMethodId", additionalData.get("recurring.recurringDetailReference"));
+                if (token != null) {
+                    var shopperReference = additionalData.getOrDefault("tokenization.shopperReference", SubscriptionStore.SHOPPER_REFERENCE);
+                    subscriptionStore.save(shopperReference, token);
+                    log.info("Stored token {} for shopper {}", token, shopperReference);
+                }
+            }
+
             return ResponseEntity.accepted().build();
         } catch (SignatureException e) {
             // Handle invalid signature
+            log.error("Invalid HMAC signature", e);
             return ResponseEntity.unprocessableEntity().build();
         } catch (Exception e) {
             // Handle all other errors
+            log.error("Error processing webhook", e);
+            return ResponseEntity.status(500).build();
+        }
+    }
+
+    private boolean isTokenLifecycleEvent(String json) {
+        try {
+            var type = objectMapper.readTree(json).path("type").asText("");
+            return type.startsWith("recurring.token.");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private ResponseEntity<String> handleTokenLifecycleEvent(String json, String hmacSignature) {
+        try {
+            if (hmacSignature == null || !hmacValidator.validateHMAC(json, this.applicationConfiguration.getAdyenHmacKey(), hmacSignature)) {
+                log.warn("Could not validate HMAC signature for incoming token webhook message: {}", json);
+                return ResponseEntity.unprocessableEntity().build();
+            }
+
+            var event = objectMapper.readTree(json);
+            var eventType = event.path("type").asText();
+            var data = event.path("data");
+            var token = data.path("storedPaymentMethodId").asText(null);
+            var shopperReference = data.path("shopperReference").asText(SubscriptionStore.SHOPPER_REFERENCE);
+
+            switch (eventType) {
+                case "recurring.token.created" -> {
+                    if (token != null) {
+                        subscriptionStore.save(shopperReference, token);
+                        log.info("Token created, stored {} for shopper {}", token, shopperReference);
+                    }
+                }
+                case "recurring.token.disabled" -> {
+                    subscriptionStore.find(shopperReference)
+                            .filter(stored -> stored.equals(token))
+                            .ifPresent(stored -> subscriptionStore.remove(shopperReference));
+                    log.info("Token disabled {} for shopper {}", token, shopperReference);
+                }
+                default -> log.info("Unhandled token event {}", eventType);
+            }
+
+            return ResponseEntity.accepted().build();
+        } catch (Exception e) {
+            log.error("Error processing token webhook", e);
             return ResponseEntity.status(500).build();
         }
     }

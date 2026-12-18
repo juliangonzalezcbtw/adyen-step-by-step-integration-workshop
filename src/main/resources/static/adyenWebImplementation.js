@@ -1,4 +1,6 @@
 const clientKey = document.getElementById("clientKey").innerHTML;
+const type = document.getElementById("type")?.innerHTML;
+const paymentsEndpoint = type === "subscription" ? "/api/subscription-create" : "/api/payments";
 const { AdyenCheckout, Dropin } = window.AdyenWeb;
 
 // Starts the (Adyen.Web) AdyenCheckout with your specified configuration by calling the `/paymentMethods` endpoint.
@@ -29,7 +31,7 @@ async function startCheckout() {
                 console.info("onSubmit", state, component, actions);
                 try {
                     if (state.isValid) {
-                        const { action, order, resultCode } = await fetch("/api/payments", {
+                        const { action, order, resultCode } = await fetch(paymentsEndpoint, {
                             method: "POST",
                             body: state.data ? JSON.stringify(state.data) : "",
                             headers: {

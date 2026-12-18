@@ -38,6 +38,11 @@ public class ViewController {
         return "checkout";
     }
 
+    @GetMapping("/subscription")
+    public String subscription() {
+        return "subscription";
+    }
+
     @GetMapping("/result/{type}")
     public String result(@PathVariable String type, Model model) {
         model.addAttribute("type", type);

@@ -1,0 +1,35 @@
+<html lang="en"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout}">
+<head>
+    <title>Manage subscription</title>
+</head>
+<body>
+<div layout:fragment="content">
+    <div class="main-container">
+        <div class="info">
+            <h1>Manage subscription</h1>
+            <p>Simulate the monthly charge (5 EUR) of an existing subscription, or cancel it. A subscription must be created first via the "Subscription (tokenization)" flow.</p>
+        </div>
+        <div>
+            <button class="button" onclick="callEndpoint('/api/subscription-payment')">Simulate monthly payment</button>
+            <button class="button" onclick="callEndpoint('/api/subscription-cancel')">Cancel subscription</button>
+        </div>
+        <pre id="output"></pre>
+    </div>
+    <script>
+        async function callEndpoint(url) {
+            const output = document.getElementById("output");
+            output.textContent = "Loading...";
+            try {
+                const response = await fetch(url, { method: "POST" });
+                const text = await response.text();
+                output.textContent = response.status + " " + text;
+            } catch (error) {
+                output.textContent = "Error: " + error;
+            }
+        }
+    </script>
+</div>
+</body>
+</html>
