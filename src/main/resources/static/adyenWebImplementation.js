@@ -1,7 +1,21 @@
 const clientKey = document.getElementById("clientKey").innerHTML;
 const type = document.getElementById("type")?.innerHTML;
-const paymentsEndpoint = type === "subscription" ? "/api/subscription-create" : "/api/payments";
 const { AdyenCheckout, Dropin } = window.AdyenWeb;
+
+// Resolves the backend endpoint for the payment request, depending on the flow (checkout, subscription or pre-authorisation).
+function getPaymentsEndpoint() {
+    if (type === "subscription") {
+        return "/api/subscription-create";
+    }
+    if (type === "preauthorisation") {
+        const amount = document.getElementById("preauthAmount")?.value;
+        if (!amount || Number(amount) <= 0) {
+            throw new Error("Enter the amount to pre-authorise.");
+        }
+        return "/api/preauthorisation?amount=" + encodeURIComponent(amount);
+    }
+    return "/api/payments";
+}
 
 // Starts the (Adyen.Web) AdyenCheckout with your specified configuration by calling the `/paymentMethods` endpoint.
 async function startCheckout() {
@@ -31,7 +45,7 @@ async function startCheckout() {
                 console.info("onSubmit", state, component, actions);
                 try {
                     if (state.isValid) {
-                        const { action, order, resultCode } = await fetch(paymentsEndpoint, {
+                        const { action, order, resultCode } = await fetch(getPaymentsEndpoint(), {
                             method: "POST",
                             body: state.data ? JSON.stringify(state.data) : "",
                             headers: {
@@ -99,7 +113,7 @@ async function startCheckout() {
                 hasHolderName: true,
                 holderNameRequired: true,
                 name: "Credit or debit card",
-                amount: {
+                amount: type === "preauthorisation" ? undefined : {
                     value: 9998,
                     currency: "EUR",
                 },
@@ -126,7 +140,8 @@ async function startCheckout() {
 function handleOnPaymentCompleted(response) {
     switch (response.resultCode) {
         case "Authorised":
-            window.location.href = "/result/success";
+            // Pre-authorisations go back to the page where they are managed (capture, cancel, ...).
+            window.location.href = type === "preauthorisation" ? "/preauthorisation" : "/result/success";
             break;
         case "Pending":
         case "Received":

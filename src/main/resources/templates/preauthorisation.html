@@ -1,0 +1,81 @@
+<html lang="en"
+      xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout}">
+<head>
+    <title>Preauthorisation</title>
+</head>
+<body>
+<div layout:fragment="content" id="payment-page">
+    <!-- Hidden divs with data passed from the Spring Boot server -->
+    <div id="clientKey" class="hidden" th:text="${clientKey}"></div>
+    <div id="type" class="hidden" th:text="${type}"></div>
+
+    <div class="container">
+        <div class="info">
+            <h1>Preauthorisation</h1>
+            <p>1. Enter the amount to pre-authorise (EUR) and pay with a test card. The payment is not captured automatically.</p>
+            <p><label>Amount to pre-authorise (EUR): <input id="preauthAmount" type="number" min="0.01" step="0.01"></label></p>
+        </div>
+        <div class="payment-container">
+            <div id="payment" class="payment"></div>
+        </div>
+
+        <div class="info">
+            <h2>Manage the pre-authorised payment</h2>
+            <p>2. Use the pspReference of the pre-authorisation. It is filled in automatically once the AUTHORISATION webhook has arrived (use "Refresh").</p>
+            <p><label>pspReference: <input id="pspReference" type="text" size="24"></label>
+                <button class="button" onclick="loadLast()">Refresh</button></p>
+            <p><label>Amount (EUR) for modify / capture / refund: <input id="amount" type="number" min="0.01" step="0.01"></label></p>
+            <p>
+                <button class="button" onclick="modify('/api/modify-amount', true)">Modify amount</button>
+                <button class="button" onclick="modify('/api/capture', true)">Capture</button>
+                <button class="button" onclick="modify('/api/cancel', false)">Cancel</button>
+                <button class="button" onclick="modify('/api/refund', true)">Refund</button>
+            </p>
+            <pre id="output"></pre>
+        </div>
+    </div>
+    <!-- Adyen Component client code -->
+    <script type="text/javascript" src="/adyenWebImplementation.js"></script>
+    <script>
+        async function loadLast() {
+            const response = await fetch("/api/preauthorisation/last");
+            if (response.status === 200) {
+                const last = await response.json();
+                document.getElementById("pspReference").value = last.pspReference;
+                document.getElementById("output").textContent = "Last pre-authorisation: " + last.amount + " " + last.currency;
+            } else {
+                document.getElementById("output").textContent = "No pre-authorisation received yet.";
+            }
+        }
+
+        async function modify(endpoint, needsAmount) {
+            const output = document.getElementById("output");
+            const params = new URLSearchParams();
+            const pspReference = document.getElementById("pspReference").value.trim();
+            const amount = document.getElementById("amount").value;
+            if (pspReference) {
+                params.set("pspReference", pspReference);
+            }
+            if (needsAmount) {
+                if (!amount || Number(amount) <= 0) {
+                    output.textContent = "Enter an amount.";
+                    return;
+                }
+                params.set("amount", amount);
+            }
+            output.textContent = "Loading...";
+            try {
+                const response = await fetch(endpoint + "?" + params.toString(), { method: "POST" });
+                output.textContent = response.status + " " + await response.text();
+            } catch (error) {
+                output.textContent = "Error: " + error;
+            }
+        }
+
+        loadLast();
+    </script>
+</div>
+</body>
+</html>

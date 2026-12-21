@@ -38,6 +38,13 @@ public class ViewController {
         return "checkout";
     }
 
+    @GetMapping("/preauthorisation")
+    public String preauthorisation(Model model) {
+        model.addAttribute("type", "preauthorisation");
+        model.addAttribute("clientKey", this.applicationConfiguration.getAdyenClientKey());
+        return "preauthorisation";
+    }
+
     @GetMapping("/subscription")
     public String subscription() {
         return "subscription";

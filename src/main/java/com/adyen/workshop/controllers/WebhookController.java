@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.adyen.model.notification.NotificationRequestItem;
 import com.adyen.util.HMACValidator;
 import com.adyen.workshop.configurations.ApplicationConfiguration;
+import com.adyen.workshop.services.PreauthorisationStore;
 import com.adyen.workshop.services.SubscriptionStore;
 import org.apache.coyote.Response;
 import org.slf4j.Logger;
@@ -34,13 +35,16 @@ public class WebhookController {
 
     private final SubscriptionStore subscriptionStore;
 
+    private final PreauthorisationStore preauthorisationStore;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Autowired
-    public WebhookController(ApplicationConfiguration applicationConfiguration, HMACValidator hmacValidator, SubscriptionStore subscriptionStore) {
+    public WebhookController(ApplicationConfiguration applicationConfiguration, HMACValidator hmacValidator, SubscriptionStore subscriptionStore, PreauthorisationStore preauthorisationStore) {
         this.applicationConfiguration = applicationConfiguration;
         this.hmacValidator = hmacValidator;
         this.subscriptionStore = subscriptionStore;
+        this.preauthorisationStore = preauthorisationStore;
     }
 
     // Step 16 - Validate the HMAC signature using the ADYEN_HMAC_KEY
@@ -79,6 +83,16 @@ public class WebhookController {
                 }
             }
 
+            // Pre-authorisation - remember the pspReference and amount of the pre-authorised payment.
+            if ("AUTHORISATION".equals(item.getEventCode()) && item.isSuccess()
+                    && item.getMerchantReference() != null && item.getMerchantReference().startsWith(PreauthorisationStore.REFERENCE_PREFIX)
+                    && item.getAmount() != null) {
+                preauthorisationStore.save(item.getPspReference(), item.getAmount().getValue(), item.getAmount().getCurrency());
+                log.info("Pre-authorisation {} authorised for {} {}", item.getPspReference(), item.getAmount().getDecimalValue(), item.getAmount().getCurrency());
+            }
+
+            handleModificationEvent(item);
+
             return ResponseEntity.accepted().build();
         } catch (SignatureException e) {
             // Handle invalid signature
@@ -88,6 +102,20 @@ public class WebhookController {
             // Handle all other errors
             log.error("Error processing webhook", e);
             return ResponseEntity.status(500).build();
+        }
+    }
+
+    private void handleModificationEvent(NotificationRequestItem item) {
+        var summary = "{} (success={}) pspReference={} originalReference={} reason={}";
+        switch (item.getEventCode()) {
+            case "AUTHORISATION_ADJUSTMENT", "CAPTURE", "REFUND", "CANCELLATION" ->
+                    log.info(summary, item.getEventCode(), item.isSuccess(), item.getPspReference(), item.getOriginalReference(), item.getReason());
+            // Failures or Adyen-initiated changes: TECHNICAL_CANCEL is a cancel Adyen did on its own,
+            // REFUNDED_REVERSED means a refund that was paid out was returned to Adyen by the bank.
+            case "CAPTURE_FAILED", "REFUND_FAILED", "TECHNICAL_CANCEL", "REFUNDED_REVERSED" ->
+                    log.warn(summary, item.getEventCode(), item.isSuccess(), item.getPspReference(), item.getOriginalReference(), item.getReason());
+            default -> {
+            }
         }
     }
 
